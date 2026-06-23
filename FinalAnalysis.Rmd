@@ -1,0 +1,111 @@
+---
+title: "Final Analysis"
+author: "Sarah Deschamps"
+date: "2025-12-10"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(readxl)
+library(janitor)
+library(tidyverse)
+library(leaps)
+library(corrplot)
+library(xtable)
+```
+
+## Reading and Modifying Raw Data
+### Reading data
+
+```{r results = "hide", warning=FALSE}
+# iar (math scores)
+schools_iar <- read_excel("~/Desktop/school/5th/sta310/2025-Report-Card-Public-Data-Set.xlsx", sheet = "IAR")
+iar <- schools_iar %>% janitor::clean_names() %>% 
+  filter(level == "School") %>% 
+  select(rcdts, school_name, school_type, 
+         iar_math_proficiency_rate_total,
+         iar_ela_proficiency_rate_total)
+
+# general info (demographics)
+schools_general <- read_excel("~/Desktop/school/5th/sta310/2025-Report-Card-Public-Data-Set.xlsx", sheet = "General")
+general <- schools_general %>% janitor::clean_names() %>% 
+  filter(level == "School") %>% 
+  select(rcdts, percent_student_enrollment_male, percent_student_enrollment_female, 
+         percent_student_enrollment_white, number_student_enrollment, percent_student_enrollment_low_income,
+         student_attendance_rate, avg_class_size_all_grades, percent_teachers_white, avg_teaching_exp,
+         teacher_with_a_master_s_degree_or_above, chronic_absenteeism, total_teacher_headcount, number_student_enrollment)
+
+# finance
+schools_finance <- read_excel("~/Desktop/school/5th/sta310/2025-Report-Card-Public-Data-Set.xlsx", sheet = "Finance")
+finance <- schools_finance %>% janitor::clean_names() %>% 
+  mutate(valuation = as.numeric(gsub("[^0-9.-]", "", eav_per_pupil))) %>% 
+  group_by(district) %>% 
+  mutate(avg_val = mean(valuation, na.rm = TRUE)) %>% 
+  filter(level == "School") %>% 
+  select(rcdts, district, site_level_p_er_pupil_expenditures_subtotal, avg_val)
+```
+
+### Merging datasets
+```{r warning = FALSE}
+# merged together
+merged <- iar %>% 
+  left_join(finance, by = "rcdts") %>% 
+  left_join(general, by = "rcdts")
+```
+
+### Removing rows 
+### Adjusting names and types
+Since column names on the original spreadsheet were long, we decided to rename many variables for ease of use. Also, most entries were entered as strings, so we converted them to numeric values.
+```{r, warning=FALSE}
+# renaming variables and converting them to numeric
+schools.num <- merged %>% 
+  mutate(iar_math = as.numeric(iar_math_proficiency_rate_total),
+         iar_ela = as.numeric(iar_ela_proficiency_rate_total),
+         percent_white = as.numeric(percent_student_enrollment_white),
+         num_students = as.numeric(number_student_enrollment),
+         low_income = as.numeric(percent_student_enrollment_low_income),
+         attendance = as.numeric(student_attendance_rate),
+         class_size = as.numeric(avg_class_size_all_grades),
+         teaching_exp = as.numeric(avg_teaching_exp),
+         percent_white_teachers = as.numeric(percent_teachers_white),
+         masters = as.numeric(teacher_with_a_master_s_degree_or_above),
+         expenditure = as.numeric(site_level_p_er_pupil_expenditures_subtotal),
+         chronic_absenteeism = as.numeric(chronic_absenteeism),
+         num_teachers = as.numeric(total_teacher_headcount),
+         # student teacher ratio
+         student_teacher_ratio = num_students/num_teachers,
+         percent_male = ifelse(is.na(as.numeric(percent_student_enrollment_male)),
+                               100-as.numeric(percent_student_enrollment_female),
+                               as.numeric(percent_student_enrollment_male))) %>% 
+  # then getting rid of the old variables
+  select(-iar_math_proficiency_rate_total, -iar_ela_proficiency_rate_total,
+         -percent_student_enrollment_white, -number_student_enrollment,
+         -percent_student_enrollment_low_income, -student_attendance_rate,
+         -avg_class_size_all_grades, -avg_teaching_exp,
+         -percent_teachers_white, -teacher_with_a_master_s_degree_or_above,
+         -site_level_p_er_pupil_expenditures_subtotal, -total_teacher_headcount,
+         -percent_student_enrollment_male, -percent_student_enrollment_female)
+```
+
+### Omit NA
+We decided to omit all NA terms, since most of the NA's left were due to schools not measuring IAR scores, which was our response variable. Most high schools did not have IAR scores, so we decided to focus our analysis on elementary schools.
+```{r}
+schools <- na.omit(schools.num) %>% filter(school_type == "Elementary School") 
+```
+
+## ESS Test
+```{r}
+lm_reduced <- lm(iar_math ~ chronic_absenteeism + low_income + chronic_absenteeism*low_income + teaching_exp*masters, data=schools)
+summary(lm_reduced)
+lm_full <- lm(iar_math ~ expenditure + chronic_absenteeism + low_income + chronic_absenteeism*low_income + teaching_exp*masters, data=schools)
+summary(lm_full)
+# final ESS test
+anova(lm_reduced, lm_full)
+xtable(anova(lm_reduced, lm_full))
+```
+## Figures
+```{r}
+ggplot(schools, aes(expenditure, iar_math, color = chronic_absenteeism)) + geom_point() + theme(legend.position = "bottom")
+```
+
